@@ -1,6 +1,7 @@
 #!/bin/sh
 # Entry point for the rouvy container. Seeds /data from the template
-# prefix baked into the image on first run, then launches ROUVY under the
+# prefix baked into the image on first run, updates ROUVY program files
+# when the image contains a newer build, then launches ROUVY under the
 # patched Wine overlay.
 set -e
 
@@ -9,17 +10,38 @@ PREFIX="$DATA_DIR/prefix"
 TEMPLATE="/opt/rouvy-prefix"
 WINE=/opt/wine-overlay/bin/wine
 WINESERVER=/opt/wine-overlay/bin/wineserver
+ROUVY_REL="drive_c/Program Files/VirtualTraining/Rouvy"
 
 if [ ! -d "$DATA_DIR" ]; then
     echo "no $DATA_DIR mounted; pass '-v rouvy-data:/data' to podman run" >&2
     exit 1
 fi
 
+template_exe="$TEMPLATE/$ROUVY_REL/Rouvy.exe"
+installed_exe="$PREFIX/$ROUVY_REL/Rouvy.exe"
+template_id="$(sha256sum "$template_exe" | awk '{print $1}')"
+
 if [ ! -f "$PREFIX/.installed" ]; then
     echo "seeding Wine prefix in $PREFIX from $TEMPLATE ..."
     mkdir -p "$PREFIX"
     cp -a "$TEMPLATE/." "$PREFIX/"
+    printf '%s\n' "$template_id" > "$PREFIX/.image-rouvy-id"
     touch "$PREFIX/.installed"
+elif [ "$(cat "$PREFIX/.image-rouvy-id" 2>/dev/null || true)" != "$template_id" ]; then
+    template_mtime="$(stat -c %Y "$template_exe")"
+    installed_mtime=0
+    if [ -f "$installed_exe" ]; then
+        installed_mtime="$(stat -c %Y "$installed_exe")"
+    fi
+    if [ "$template_mtime" -gt "$installed_mtime" ]; then
+        echo "updating ROUVY in $PREFIX from container image ..."
+        rm -rf "$PREFIX/$ROUVY_REL.new"
+        mkdir -p "$(dirname "$PREFIX/$ROUVY_REL")"
+        cp -a "$TEMPLATE/$ROUVY_REL" "$PREFIX/$ROUVY_REL.new"
+        rm -rf "$PREFIX/$ROUVY_REL"
+        mv "$PREFIX/$ROUVY_REL.new" "$PREFIX/$ROUVY_REL"
+    fi
+    printf '%s\n' "$template_id" > "$PREFIX/.image-rouvy-id"
 fi
 
 export WINEPREFIX="$PREFIX"
@@ -29,7 +51,7 @@ export WINEDEBUG="${WINEDEBUG:--all}"
 # stale server from a prior run is still around.
 "$WINESERVER" -k 2>/dev/null || true
 
-rouvy_exe="$WINEPREFIX/drive_c/Program Files/VirtualTraining/Rouvy/Rouvy.exe"
+rouvy_exe="$installed_exe"
 
 if [ -n "$ROUVY_DESKTOP" ]; then
     # Register the desktop under its own name so Wine uses this size for the
@@ -41,11 +63,16 @@ if [ -n "$ROUVY_DESKTOP" ]; then
     if [ $# -eq 0 ]; then
         set -- "$rouvy_exe"
     fi
-    exec "$WINE" explorer "/desktop=${ROUVY_DESKTOP_NAME:-rouvy},$ROUVY_DESKTOP" "$@"
-fi
-
-if [ $# -eq 0 ]; then
+    set -- explorer "/desktop=${ROUVY_DESKTOP_NAME:-rouvy},$ROUVY_DESKTOP" "$@"
+elif [ $# -eq 0 ]; then
     set -- "$rouvy_exe"
 fi
 
-exec "$WINE" "$@"
+# Wait for wineserver after the initial process exits so background Wine
+# children (such as ROUVY's NSIS self-updater) can finish before the
+# container terminates.
+trap '"$WINESERVER" -k 2>/dev/null || true' INT TERM
+rc=0
+"$WINE" "$@" || rc=$?
+"$WINESERVER" -w
+exit "$rc"
