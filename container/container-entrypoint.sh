@@ -20,12 +20,20 @@ fi
 template_exe="$TEMPLATE/$ROUVY_REL/Rouvy.exe"
 installed_exe="$PREFIX/$ROUVY_REL/Rouvy.exe"
 template_id="$(sha256sum "$template_exe" | awk '{print $1}')"
+overlay_id="$(sha256sum \
+    /opt/wine-overlay/lib/wine/x86_64-windows/dnsapi.dll \
+    /opt/wine-overlay/lib/wine/x86_64-windows/msvcp140.dll \
+    /opt/wine-overlay/lib/wine/x86_64-windows/winebth.sys \
+    /opt/wine-overlay/lib/wine/x86_64-windows/windows.devices.bluetooth.dll \
+    /opt/wine-overlay/lib/wine/x86_64-unix/winebth.so \
+    | sha256sum | awk '{print $1}')"
 
 if [ ! -f "$PREFIX/.installed" ]; then
     echo "seeding Wine prefix in $PREFIX from $TEMPLATE ..."
     mkdir -p "$PREFIX"
-    cp -a "$TEMPLATE/." "$PREFIX/"
+    cp -a --no-preserve=ownership "$TEMPLATE/." "$PREFIX/"
     printf '%s\n' "$template_id" > "$PREFIX/.image-rouvy-id"
+    printf '%s\n' "$overlay_id" > "$PREFIX/.wine-overlay-id"
     touch "$PREFIX/.installed"
 elif [ "$(cat "$PREFIX/.image-rouvy-id" 2>/dev/null || true)" != "$template_id" ]; then
     template_mtime="$(stat -c %Y "$template_exe")"
@@ -37,19 +45,35 @@ elif [ "$(cat "$PREFIX/.image-rouvy-id" 2>/dev/null || true)" != "$template_id" 
         echo "updating ROUVY in $PREFIX from container image ..."
         rm -rf "$PREFIX/$ROUVY_REL.new"
         mkdir -p "$(dirname "$PREFIX/$ROUVY_REL")"
-        cp -a "$TEMPLATE/$ROUVY_REL" "$PREFIX/$ROUVY_REL.new"
+        cp -a --no-preserve=ownership "$TEMPLATE/$ROUVY_REL" "$PREFIX/$ROUVY_REL.new"
         rm -rf "$PREFIX/$ROUVY_REL"
         mv "$PREFIX/$ROUVY_REL.new" "$PREFIX/$ROUVY_REL"
     fi
     printf '%s\n' "$template_id" > "$PREFIX/.image-rouvy-id"
 fi
 
+if [ -z "$XDG_RUNTIME_DIR" ] || [ ! -w "$XDG_RUNTIME_DIR" ]; then
+    export XDG_RUNTIME_DIR="/tmp/xdg-$(id -u)"
+    mkdir -p "$XDG_RUNTIME_DIR"
+    chmod 700 "$XDG_RUNTIME_DIR"
+fi
+
+# Keep the Windows profile under drive_c/users/root (matching /opt/rouvy-prefix)
+# even when running as the host UID via --userns=keep-id.
+export USER=root
 export WINEPREFIX="$PREFIX"
 export WINEDEBUG="${WINEDEBUG:--all}"
 
 # Drivers like winebth.sys are loaded once per wineserver, so make sure no
 # stale server from a prior run is still around.
 "$WINESERVER" -k 2>/dev/null || true
+
+if [ "$(cat "$PREFIX/.wine-overlay-id" 2>/dev/null || true)" != "$overlay_id" ]; then
+    echo "updating Wine prefix in $PREFIX ..."
+    WINEDLLOVERRIDES="mscoree,mshtml=" "$WINE" wineboot -u
+    "$WINESERVER" -w
+    printf '%s\n' "$overlay_id" > "$PREFIX/.wine-overlay-id"
+fi
 
 rouvy_exe="$installed_exe"
 

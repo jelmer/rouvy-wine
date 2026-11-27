@@ -35,9 +35,10 @@ fi
 # shellcheck disable=SC2086
 exec podman run --rm -it \
     --name rouvy \
+    --userns=keep-id \
+    --group-add keep-groups \
     --network host \
     -e DISPLAY="$DISPLAY" \
-    -e XDG_RUNTIME_DIR=/run/user/0 \
     -v /tmp/.X11-unix:/tmp/.X11-unix \
     $dbus_args \
     $pulse_args \
