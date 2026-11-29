@@ -1,17 +1,18 @@
 # ROUVY on Linux with Wine
 
-ROUVY needs a few changes to Wine that are not upstream at the moment: a
-small fix to dnsapi that stops it from crashing shortly after startup
-(see [Wine bug 60211](https://bugs.winehq.org/show_bug.cgi?id=60211)), and
-Bluetooth LE support so that it can find and talk to trainers and sensors.
+## Quick start with the prebuilt image
 
-This repository builds a Podman image that bundles winehq-devel, those
-patched builtin modules (from the `rouvy-fixes` branch of
-https://github.com/jelmer/wine, tracked here as a submodule), and a
-freshly installed ROUVY, and ships a wrapper to run it with host access
-to the display, audio and Bluetooth.
+From this checkout, run:
 
-## Requirements
+    ./run-rouvy.sh
+
+Podman pulls the published image on the first run if it is missing locally.
+The image includes ROUVY and patched Wine. If the default tag is unavailable,
+you can use the image published from the main branch:
+
+    ROUVY_IMAGE=ghcr.io/jelmer/rouvy:main ./run-rouvy.sh
+
+### Host requirements
 
 * Podman
 * BlueZ on the host, with bluetoothd running
@@ -19,17 +20,23 @@ to the display, audio and Bluetooth.
   (`sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`).
   Mesa-based GPUs are picked up via `/dev/dri` automatically.
 
-## Usage
+The first run seeds the `rouvy-data` volume from the install baked into
+the image. Later runs reuse the volume so your login and downloaded routes
+survive image updates. The launcher connects the container to the host X
+display, PulseAudio, the system D-Bus for BlueZ, and the GPU.
 
-Pull a published build:
+To refresh the default published image explicitly, run:
 
     podman pull ghcr.io/jelmer/rouvy
-    ./run-rouvy.sh
 
-Or build locally. The build is split in two: a slow `rouvy-wine-base`
-image that compiles the patched Wine modules, and a quick `rouvy` image
-on top of it that downloads the current ROUVY installer and bakes it
-into a prefix.
+## Build the container locally (optional)
+
+Build locally if you want to change the Wine patches or package a newer
+ROUVY installer. The first build compiles the patched Wine modules into
+`rouvy-wine-base` and takes most of the time. The second build uses that
+base to download and install ROUVY into the final image.
+
+From the repository root, run:
 
     git submodule update --init --depth 1 container/wine
     podman build -f container/Containerfile.wine-base \
@@ -38,13 +45,8 @@ into a prefix.
         -t ghcr.io/jelmer/rouvy .
     ./run-rouvy.sh
 
-The first run seeds the `rouvy-data` volume from the ROUVY install baked
-into the image; later runs reuse it, so your login and downloaded routes
-survive image rebuilds. `run-rouvy.sh` wires up the host X
-display, PulseAudio, the system D-Bus (BlueZ needs the system bus to see
-trainers), and the GPU, and uses host networking.
-
-The `rouvy-data` volume is not touched by either rebuild.
+This tags the local image with the name the launcher uses by default.
+Both image builds leave the existing `rouvy-data` volume in place.
 
 ### Picking up a new ROUVY installer
 
@@ -55,14 +57,12 @@ and will keep serving the old installer, so force the layer to rerun:
     podman build --no-cache -f container/Containerfile \
         -t ghcr.io/jelmer/rouvy .
 
-`--no-cache` only busts the layers defined in `Containerfile`.
-`rouvy-wine-base` is pulled in via `FROM`, so Wine itself is not
-recompiled.
+`--no-cache` rebuilds the layers in `container/Containerfile` using the
+existing Wine base image.
 
 ### Picking up new Wine patches
 
-Update the `container/wine` submodule (or bump the pinned Wine version in
-`Containerfile.wine-base`), then rebuild both images in order:
+Update the `container/wine` submodule, then rebuild both images in order:
 
     git submodule update --remote container/wine
     podman build -f container/Containerfile.wine-base \
@@ -70,36 +70,17 @@ Update the `container/wine` submodule (or bump the pinned Wine version in
     podman build -f container/Containerfile \
         -t ghcr.io/jelmer/rouvy .
 
+When changing the Wine release, update the WineHQ package pins in
+`container/Containerfile.wine-base` and use a matching Wine release in
+`container/wine`. If the `rouvy-fixes` branch is still based on an older
+release, rebase the patches onto the new release before rebuilding.
 
-## Updating Wine
+## Why patched Wine?
 
-When `winehq-devel` is upgraded to a new release, `build.sh` will fail with
-a version mismatch until `wine/` is updated to match.
-
-If `rouvy-fixes` has already been updated upstream for the new Wine version:
-
-    git -C wine fetch --depth 1 origin rouvy-fixes
-    git -C wine reset --hard origin/rouvy-fixes
-    ./build.sh
-
-If `rouvy-fixes` is still based on an older Wine release (`wine-OLD`) and
-needs to be rebased onto the installed release (`wine-NEW`):
-
-    # Deepen the shallow clone so it includes the wine-OLD release commit
-    git -C wine fetch --depth 50 origin rouvy-fixes
-
-    # Fetch the old and new tags from upstream Wine (pick a date just before wine-OLD)
-    git -C wine fetch --shallow-since=YYYY-MM-DD \
-        https://gitlab.winehq.org/wine/wine.git \
-        refs/tags/wine-OLD:refs/tags/wine-OLD \
-        refs/tags/wine-NEW:refs/tags/wine-NEW
-
-    git -C wine rebase --onto wine-NEW wine-OLD
-    ./build.sh
-
-If the build fails with stale configure or makefile state after an upgrade,
-delete `wine/build` and run `./build.sh` again. If a `wineserver` is
-already running, restart it with `wine-overlay/bin/wineserver -k`.
+ROUVY uses a dnsapi fix to avoid a crash shortly after startup and
+Bluetooth LE support to talk to trainers and sensors. The patches come
+from the `rouvy-fixes` branch of the Wine submodule.
+[Wine bug 60211](https://bugs.winehq.org/show_bug.cgi?id=60211)
 
 ## Status
 
