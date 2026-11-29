@@ -17,12 +17,12 @@ unixdir=lib/wine/x86_64-unix
 pedir=lib/wine/x86_64-windows
 
 rm -rf "$DEST"
-mkdir -p "$DEST/bin" "$DEST/$unixdir" "$DEST/$pedir"
+mkdir -p "$DEST/bin" "$DEST/$pedir"
 
 ln -s "$WINE_SRC/share" "$DEST/share"
 for d in "$WINE_SRC"/lib/wine/*; do
     case "$(basename "$d")" in
-        x86_64-unix|x86_64-windows) ;;
+        x86_64-unix|i386-unix|x86_64-windows) ;;
         *) ln -s "$d" "$DEST/lib/wine/" ;;
     esac
 done
@@ -41,11 +41,19 @@ for f in "$WINE_SRC"/bin/*; do
     fi
 done
 
-for f in "$WINE_SRC/$unixdir"/*; do
-    case "$(basename "$f")" in
-        ntdll.so|wine|wine-preloader) cp "$f" "$DEST/$unixdir/" ;;
-        *) ln -s "$f" "$DEST/$unixdir/" ;;
-    esac
+# Copy the loader and ntdll.so for every *-unix arch present in WINE_SRC.
+# If i386-unix is symlinked back to WINE_SRC, launching any 32-bit process
+# resolves realpath(ntdll.so) into WINE_SRC, pulling wineserver and all
+# subsequent 64-bit children out of the overlay.
+for arch_unix in x86_64-unix i386-unix; do
+    [ -d "$WINE_SRC/lib/wine/$arch_unix" ] || continue
+    mkdir -p "$DEST/lib/wine/$arch_unix"
+    for f in "$WINE_SRC/lib/wine/$arch_unix"/*; do
+        case "$(basename "$f")" in
+            ntdll.so|wine|wine-preloader) cp "$f" "$DEST/lib/wine/$arch_unix/" ;;
+            *) ln -s "$f" "$DEST/lib/wine/$arch_unix/" ;;
+        esac
+    done
 done
 
 for f in "$WINE_SRC/$pedir"/*; do

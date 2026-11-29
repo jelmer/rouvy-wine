@@ -51,7 +51,9 @@ RUN apt-get update \
 # Build the patched Wine modules and install the overlay in /opt/wine-overlay.
 WORKDIR /build
 COPY container/build.sh container/make-wine-overlay.sh ./
-RUN WINE_SRC=/opt/wine-devel \
+RUN --mount=type=bind,source=container/wine,target=/build/wine-src \
+    if [ -f /build/wine-src/VERSION ]; then cp -a /build/wine-src /build/wine; fi \
+ && WINE_SRC=/opt/wine-devel \
     WINE_DIR=/build/wine \
     sh build.sh /opt/wine-overlay \
  && rm -rf /build/wine
