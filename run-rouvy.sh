@@ -32,13 +32,20 @@ if [ -f /etc/cdi/nvidia.yaml ] || [ -f /var/run/cdi/nvidia.yaml ]; then
     gpu_args="--device nvidia.com/gpu=all"
 fi
 
+tty_args="-it"
+if [ "${ROUVY_INTERACTIVE:-1}" = 0 ]; then
+    tty_args=""
+fi
+
 # shellcheck disable=SC2086
-exec podman run --rm -it \
-    --name rouvy \
+exec podman run --rm $tty_args \
+    --name "${ROUVY_CONTAINER_NAME:-rouvy}" \
     --userns=keep-id \
     --group-add keep-groups \
     --network host \
     -e DISPLAY="$DISPLAY" \
+    -e ROUVY_DESKTOP \
+    -e ROUVY_DESKTOP_NAME \
     -v /tmp/.X11-unix:/tmp/.X11-unix \
     $dbus_args \
     $pulse_args \
